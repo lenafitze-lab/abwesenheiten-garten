@@ -22,21 +22,33 @@ export interface TerminZeile {
 }
 
 export type TerminAktion = 'neu' | 'geaendert' | 'abgesagt' | 'reaktiviert' | 'geloescht';
+export type StatusAktion = 'abmeldung' | 'anmeldung';
 
 export type PushEreignis =
   | {
-      art: 'abmeldung';
+      /** abmeldung = Wechsel auf "abwesend", anmeldung = Wechsel von "abwesend" zurück auf "anwesend". */
+      art: StatusAktion;
       termin: TerminZeile;
-      /** Vorname der Person, die sich abgemeldet hat. Der Grund wird bewusst nie mitgegeben. */
+      /** Vorname der Person, deren Status sich geändert hat. Der Grund wird bewusst nie mitgegeben. */
       name: string;
-      /** profiles.id der abgemeldeten Person (null bei Kind-Profilen). */
+      /** profiles.id dieser Person (null bei Kind-Profilen ohne eigenes Konto). */
       betroffenerId: string | null;
+      /** Vorname der auslösenden Person, nur gesetzt, wenn jemand ANDERES den Status geändert hat (z.B. Trainer). */
+      ausloeserName: string | null;
     }
   | {
       art: TerminAktion;
       termin: TerminZeile;
       /** true = Aktion betrifft eine ganze Dauerauftrag-Serie (eine Nachricht statt einer pro Woche). */
       serie: boolean;
+    }
+  | {
+      art: 'mitglied';
+      gruppeId: string;
+      mitgliedId: string;
+      /** Vor- und Nachname des neuen Mitglieds. */
+      name: string;
+      rolle: Rolle;
     };
 
 export interface PushNachricht {
@@ -51,40 +63,67 @@ export interface Empfaengerprofil {
   rolle: Rolle;
 }
 
-/** Wer welche Ereignisse bekommt. Eltern erfahren nichts über Abmeldungen. */
+/** Eine Nachricht und an wen sie geht. Ein Ereignis kann mehrere Versände haben (allgemein + persönlich). */
+export interface Versand {
+  empfaenger: string[];
+  nachricht: PushNachricht;
+}
+
+/** Wer welche Ereignisse bekommt: alle Rollen alles - nur die auslösende Person nie. */
 const ROLLEN_PRO_ART: Record<PushEreignis['art'], Rolle[]> = {
-  abmeldung: ['trainer', 'volti'],
+  abmeldung: ['trainer', 'volti', 'eltern'],
+  anmeldung: ['trainer', 'volti', 'eltern'],
   neu: ['trainer', 'volti', 'eltern'],
   geaendert: ['trainer', 'volti', 'eltern'],
   abgesagt: ['trainer', 'volti', 'eltern'],
   reaktiviert: ['trainer', 'volti', 'eltern'],
   geloescht: ['trainer', 'volti', 'eltern'],
+  mitglied: ['trainer', 'volti', 'eltern'],
 };
 
 export function empfaengerRollen(art: PushEreignis['art']): Rolle[] {
   return ROLLEN_PRO_ART[art];
 }
 
+export function gruppeVon(ereignis: PushEreignis): string | null {
+  return ereignis.art === 'mitglied' ? ereignis.gruppeId : ereignis.termin.gruppe_id;
+}
+
 /**
- * Filtert die Gruppenmitglieder auf die Empfänger*innen eines Ereignisses.
- * Wer die Aktion ausgelöst hat, bekommt selbst nie eine Nachricht; bei
- * einer Abmeldung zusätzlich auch nicht die abgemeldete Person selbst
- * (z.B. wenn ein Trainer jemanden abmeldet).
+ * Bestimmt, wer welche Nachricht bekommt. Die auslösende Person bekommt
+ * nie etwas. Ändert jemand anderes (z.B. ein Trainer) den Status einer
+ * Person, bekommt diese eine persönliche Nachricht ("Du wurdest ...") statt
+ * der allgemeinen.
  */
-export function filtereEmpfaenger(
+export function planeVersand(
   profile: Empfaengerprofil[],
   ereignis: PushEreignis,
   ausloeserId: string | null,
-): string[] {
+): Versand[] {
   const rollen = empfaengerRollen(ereignis.art);
   const ausgeschlossen = new Set<string>();
   if (ausloeserId) {
     ausgeschlossen.add(ausloeserId);
   }
-  if (ereignis.art === 'abmeldung' && ereignis.betroffenerId) {
-    ausgeschlossen.add(ereignis.betroffenerId);
+
+  const versaende: Versand[] = [];
+  if (ereignis.art === 'abmeldung' || ereignis.art === 'anmeldung') {
+    const betroffen = ereignis.betroffenerId;
+    if (betroffen) {
+      if (!ausgeschlossen.has(betroffen) && profile.some((p) => p.id === betroffen)) {
+        versaende.push({ empfaenger: [betroffen], nachricht: bauePersoenlicheNachricht(ereignis) });
+      }
+      ausgeschlossen.add(betroffen);
+    }
   }
-  return profile.filter((p) => rollen.includes(p.rolle) && !ausgeschlossen.has(p.id)).map((p) => p.id);
+  if (ereignis.art === 'mitglied') {
+    ausgeschlossen.add(ereignis.mitgliedId);
+  }
+
+  const alle = profile.filter((p) => rollen.includes(p.rolle) && !ausgeschlossen.has(p.id)).map((p) => p.id);
+  versaende.push({ empfaenger: alle, nachricht: baueNachricht(ereignis) });
+
+  return versaende.filter((v) => v.empfaenger.length > 0);
 }
 
 const RELEVANTE_FELDER: (keyof TerminZeile)[] = ['titel', 'start', 'ende', 'bemerkung'];
@@ -118,7 +157,7 @@ export function bestimmeTerminEreignis(
       return null;
     }
     const serie = Boolean(alt.ist_dauerauftrag);
-    if (!serie && istVorbei(alt, jetzt)) {
+    if (!serie && terminIstVorbei(alt, jetzt)) {
       return null;
     }
     return { art: 'geloescht', termin: alt, serie };
@@ -137,7 +176,7 @@ export function bestimmeTerminEreignis(
     return relevantGeaendert(neu, alt) ? { art: 'geaendert', termin: neu, serie: true } : null;
   }
 
-  if (istVorbei(neu, jetzt) && istVorbei(alt, jetzt)) {
+  if (terminIstVorbei(neu, jetzt) && terminIstVorbei(alt, jetzt)) {
     return null;
   }
   if (!alt.abgesagt && neu.abgesagt) {
@@ -164,7 +203,7 @@ function zeitpunkt(wert: unknown): number | null {
   return typeof wert === 'string' ? parseZeit(wert).getTime() : null;
 }
 
-function istVorbei(termin: TerminZeile, jetzt: Date): boolean {
+export function terminIstVorbei(termin: TerminZeile, jetzt: Date): boolean {
   return parseZeit(termin.ende ?? termin.start).getTime() < jetzt.getTime();
 }
 
@@ -187,22 +226,38 @@ const TYP_TEXTE: Record<TerminTyp, TypTexte> = {
   turnier: { name: 'Turnier', artikel: 'das Turnier', neu: 'Neues Turnier' },
 };
 
+const ROLLEN_NAMEN: Record<Rolle, string> = {
+  trainer: 'Trainer',
+  volti: 'Volti',
+  eltern: 'Elternteil',
+};
+
+/** Allgemeine Nachricht an alle Empfänger*innen eines Ereignisses. */
 export function baueNachricht(ereignis: PushEreignis): PushNachricht {
+  if (ereignis.art === 'mitglied') {
+    return {
+      titel: 'Neues Mitglied',
+      text: `${ereignis.name} ist der Gruppe als ${ROLLEN_NAMEN[ereignis.rolle]} beigetreten.`,
+      url: 'tabs/abwesenheiten',
+    };
+  }
+
   const termin = ereignis.termin;
   const typ = TYP_TEXTE[termin.typ ?? 'training'];
   const wann = wannText(termin);
   const zumTermin = `tabs/abwesenheiten?termin=${termin.id}`;
   const zurListe = 'tabs/abwesenheiten';
 
-  if (ereignis.art === 'abmeldung') {
-    return {
-      titel: 'Abmeldung',
-      text: `${ereignis.name} hat sich für ${typ.artikel} ${wann.replace(/^am /, 'vom ')} abgemeldet.`,
-      url: zumTermin,
-    };
+  if (ereignis.art === 'abmeldung' || ereignis.art === 'anmeldung') {
+    const fuer = `für ${typ.artikel} ${wann.replace(/^am /, 'vom ')}`;
+    const verb = ereignis.art === 'abmeldung' ? 'abgemeldet' : 'wieder angemeldet';
+    const text = ereignis.ausloeserName
+      ? `${ereignis.ausloeserName} hat ${ereignis.name} ${fuer} ${verb}.`
+      : `${ereignis.name} hat sich ${fuer} ${verb}.`;
+    return { titel: ereignis.art === 'abmeldung' ? 'Abmeldung' : 'Wieder angemeldet', text, url: zumTermin };
   }
 
-  if (ereignis.serie) {
+  if ('serie' in ereignis && ereignis.serie) {
     const rhythmus = `${typ.name} «${termin.titel}» jeden ${wochentag(termin.start)} ${uhrzeit(termin.start)}`;
     switch (ereignis.art) {
       case 'neu':
@@ -227,6 +282,18 @@ export function baueNachricht(ereignis: PushEreignis): PushNachricht {
     default:
       return { titel: `${typ.name} geändert`, text: `${titel} neu ${wann}`, url: zumTermin };
   }
+}
+
+/** Persönliche Nachricht an die Person, deren Status jemand anderes geändert hat. */
+export function bauePersoenlicheNachricht(
+  ereignis: Extract<PushEreignis, { art: StatusAktion }>,
+): PushNachricht {
+  const typ = TYP_TEXTE[ereignis.termin.typ ?? 'training'];
+  const fuer = `für ${typ.artikel} ${wannText(ereignis.termin).replace(/^am /, 'vom ')}`;
+  const wer = ereignis.ausloeserName ?? 'Jemand';
+  return ereignis.art === 'abmeldung'
+    ? { titel: 'Du wurdest abgemeldet', text: `${wer} hat dich ${fuer} abgemeldet.`, url: `tabs/abwesenheiten?termin=${ereignis.termin.id}` }
+    : { titel: 'Du wurdest angemeldet', text: `${wer} hat dich ${fuer} wieder angemeldet.`, url: `tabs/abwesenheiten?termin=${ereignis.termin.id}` };
 }
 
 /**

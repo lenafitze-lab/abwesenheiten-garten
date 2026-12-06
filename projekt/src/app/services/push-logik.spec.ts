@@ -1,9 +1,10 @@
 import {
   baueNachricht,
+  bauePersoenlicheNachricht,
   baueSwPayload,
   bestimmeTerminEreignis,
   Empfaengerprofil,
-  filtereEmpfaenger,
+  planeVersand,
   PushEreignis,
   TerminZeile,
 } from '../../../supabase/functions/send-push/push-logik';
@@ -38,26 +39,55 @@ const GRUPPE: Empfaengerprofil[] = [
   { id: 'eltern-1', rolle: 'eltern' },
 ];
 
+function statusEreignis(
+  art: 'abmeldung' | 'anmeldung',
+  ausloeserName: string | null = null,
+): Extract<PushEreignis, { art: 'abmeldung' | 'anmeldung' }> {
+  return { art, termin: termin(), name: 'Anna', betroffenerId: 'volti-anna', ausloeserName };
+}
+
 describe('Push-Empfänger', () => {
-  const abmeldung: PushEreignis = { art: 'abmeldung', termin: termin(), name: 'Anna', betroffenerId: 'volti-anna' };
-
-  it('Abmeldung: Trainer und Voltis, aber keine Eltern', () => {
-    expect(filtereEmpfaenger(GRUPPE, abmeldung, 'volti-anna')).toEqual(['trainer-1', 'volti-ben']);
+  it.each(['abmeldung', 'anmeldung'] as const)('%s durch die Person selbst: alle anderen inkl. Eltern', (art) => {
+    const versaende = planeVersand(GRUPPE, statusEreignis(art), 'volti-anna');
+    expect(versaende).toHaveLength(1);
+    expect(versaende[0].empfaenger).toEqual(['trainer-1', 'volti-ben', 'eltern-1']);
   });
 
-  it('Abmeldung: weder die auslösende noch die abgemeldete Person bekommt eine Nachricht', () => {
-    // Trainer meldet Anna ab -> weder Trainer noch Anna selbst
-    expect(filtereEmpfaenger(GRUPPE, abmeldung, 'trainer-1')).toEqual(['volti-ben']);
+  it('Trainer meldet Anna ab: Anna bekommt eine persönliche Nachricht, alle anderen die allgemeine, der Trainer keine', () => {
+    const versaende = planeVersand(GRUPPE, statusEreignis('abmeldung', 'Lena'), 'trainer-1');
+    expect(versaende).toEqual([
+      { empfaenger: ['volti-anna'], nachricht: expect.objectContaining({ titel: 'Du wurdest abgemeldet' }) },
+      { empfaenger: ['volti-ben', 'eltern-1'], nachricht: expect.objectContaining({ titel: 'Abmeldung' }) },
+    ]);
   });
 
-  it.each(['neu', 'geaendert', 'abgesagt', 'geloescht'] as const)('Termin "%s": alle Rollen inkl. Eltern', (art) => {
-    const ereignis: PushEreignis = { art, termin: termin(), serie: false };
-    expect(filtereEmpfaenger(GRUPPE, ereignis, null)).toEqual(['trainer-1', 'volti-anna', 'volti-ben', 'eltern-1']);
-  });
+  it.each(['neu', 'geaendert', 'abgesagt', 'reaktiviert', 'geloescht'] as const)(
+    'Termin "%s": alle Rollen inkl. Eltern',
+    (art) => {
+      const versaende = planeVersand(GRUPPE, { art, termin: termin(), serie: false }, null);
+      expect(versaende[0].empfaenger).toEqual(['trainer-1', 'volti-anna', 'volti-ben', 'eltern-1']);
+    },
+  );
 
   it('Termin: der Trainer, der ihn erstellt hat, bekommt selbst keine Nachricht', () => {
-    const ereignis: PushEreignis = { art: 'neu', termin: termin(), serie: false };
-    expect(filtereEmpfaenger(GRUPPE, ereignis, 'trainer-1')).not.toContain('trainer-1');
+    const versaende = planeVersand(GRUPPE, { art: 'neu', termin: termin(), serie: false }, 'trainer-1');
+    expect(versaende[0].empfaenger).not.toContain('trainer-1');
+  });
+
+  it('Neues Mitglied: alle anderen der Gruppe, aber nicht das neue Mitglied selbst', () => {
+    const ereignis: PushEreignis = { art: 'mitglied', gruppeId: 'gruppe-1', mitgliedId: 'volti-ben', name: 'Ben Beispiel', rolle: 'volti' };
+    const versaende = planeVersand(GRUPPE, ereignis, 'volti-ben');
+    expect(versaende).toEqual([
+      {
+        empfaenger: ['trainer-1', 'volti-anna', 'eltern-1'],
+        nachricht: expect.objectContaining({ text: 'Ben Beispiel ist der Gruppe als Volti beigetreten.' }),
+      },
+    ]);
+  });
+
+  it('kein Versand, wenn niemand ausser der auslösenden Person in der Gruppe ist', () => {
+    const versaende = planeVersand([{ id: 'trainer-1', rolle: 'trainer' }], { art: 'neu', termin: termin(), serie: false }, 'trainer-1');
+    expect(versaende).toEqual([]);
   });
 });
 
@@ -103,9 +133,26 @@ describe('Push-Ereignis aus Änderungen an trainings_anlaesse', () => {
 
 describe('Push-Texte', () => {
   it('Abmeldung nennt Name, Datum und Uhrzeit, aber nie einen Grund', () => {
-    const nachricht = baueNachricht({ art: 'abmeldung', termin: termin(), name: 'Anna', betroffenerId: 'volti-anna' });
+    const nachricht = baueNachricht(statusEreignis('abmeldung'));
     expect(nachricht.text).toBe('Anna hat sich für das Training vom Di, 20.10. um 18:00 abgemeldet.');
     expect(nachricht.url).toBe('tabs/abwesenheiten?termin=event-1');
+  });
+
+  it('Wiederanmeldung', () => {
+    expect(baueNachricht(statusEreignis('anmeldung'))).toMatchObject({
+      titel: 'Wieder angemeldet',
+      text: 'Anna hat sich für das Training vom Di, 20.10. um 18:00 wieder angemeldet.',
+    });
+  });
+
+  it('Status durch Trainer geändert: allgemeine und persönliche Nachricht nennen den Trainer', () => {
+    expect(baueNachricht(statusEreignis('abmeldung', 'Lena')).text).toBe(
+      'Lena hat Anna für das Training vom Di, 20.10. um 18:00 abgemeldet.',
+    );
+    expect(bauePersoenlicheNachricht(statusEreignis('anmeldung', 'Lena'))).toMatchObject({
+      titel: 'Du wurdest angemeldet',
+      text: 'Lena hat dich für das Training vom Di, 20.10. um 18:00 wieder angemeldet.',
+    });
   });
 
   it('Serie: eine Nachricht mit Wochentag und Uhrzeit', () => {
