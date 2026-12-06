@@ -49,6 +49,23 @@ describe('AbsenzToggleComponent', () => {
     expect(setzeAbsenzMock).not.toHaveBeenCalled();
   });
 
+  it('ist bei einer neuen Abwesenheit standardmässig öffentlich (Privat-Schalter aus)', async () => {
+    const fixture = TestBed.createComponent(AbsenzToggleComponent);
+    const component = fixture.componentInstance;
+    component.eventId = 'event-1';
+    component.profileId = 'profil-1';
+    component.personName = 'Anika Müller';
+    component.terminLabel = 'Training';
+    fixture.detectChanges();
+
+    expect(component['privatAktiv']()).toBe(false);
+
+    component.onStatusWechsel(true);
+    component.onGrundChange('Ferien');
+    await component.speichern();
+    expect(setzeAbsenzMock).toHaveBeenCalledWith('event-1', 'profil-1', 'abwesend', 'Ferien', false);
+  });
+
   it('zeigt keine Fehlermeldung, solange das Feld nicht berührt/gespeichert wurde', () => {
     const fixture = baueFixture();
     const component = fixture.componentInstance;

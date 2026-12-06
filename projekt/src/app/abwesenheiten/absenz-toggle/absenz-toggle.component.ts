@@ -19,7 +19,7 @@ export class AbsenzToggleComponent implements OnInit {
   @Input({ required: true }) terminLabel!: string;
   @Input() status: AbsenzStatus = 'anwesend';
   @Input() grund: string | null = null;
-  @Input() istPrivat = true;
+  @Input() istPrivat = false;
 
   private readonly absenzenService = inject(AbsenzenService);
   private readonly modalController = inject(ModalController);
@@ -27,7 +27,7 @@ export class AbsenzToggleComponent implements OnInit {
 
   protected readonly istAbwesend = signal(false);
   protected readonly grundText = signal('');
-  protected readonly privatAktiv = signal(true);
+  protected readonly privatAktiv = signal(false);
   protected readonly beruehrt = signal(false);
   protected readonly wirdGespeichert = signal(false);
 

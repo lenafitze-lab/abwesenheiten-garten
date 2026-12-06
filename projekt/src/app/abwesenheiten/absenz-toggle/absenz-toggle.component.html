@@ -46,9 +46,17 @@
       class="privat-toggle"
       [checked]="privatAktiv()"
       (ionChange)="privatAktiv.set($event.detail.checked)"
+      aria-describedby="privat-hilfe"
     >
-      Privat (ist nur für den Trainer sichtbar)
+      Grund privat
     </ion-toggle>
+    <p id="privat-hilfe" class="privat-hilfe">
+      @if (privatAktiv()) {
+        An: Nur der Trainer sieht deinen Grund. Alle anderen sehen nur „Abwesend“.
+      } @else {
+        Aus: Dein Grund ist für alle in der Gruppe sichtbar. Aktiviere den Schalter, wenn nur der Trainer ihn sehen soll.
+      }
+    </p>
   }
 
   <ion-button expand="block" class="speichern-button" [disabled]="wirdGespeichert()" (click)="speichern()">

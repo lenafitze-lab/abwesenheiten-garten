@@ -102,6 +102,40 @@ describe('TerminKarteComponent', () => {
     expect(component.grundFuerAnzeige(abwesend)).toBe('privat');
   });
 
+  describe('Schloss-Symbol neben dem Grund', () => {
+    function oeffneAbwesendListe(teilnehmer: TeilnehmerAbsenz[]): HTMLElement {
+      component['teilnehmerNachEvent'].set(new Map([['event-1', teilnehmer]]));
+      component.toggleAbwesend('event-1');
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    }
+
+    const privat: TeilnehmerAbsenz = {
+      profileId: 'p1', vorname: 'Vera', nachname: 'Privat', status: 'abwesend', grund: 'Arzt', istPrivat: true,
+    };
+    const oeffentlich: TeilnehmerAbsenz = {
+      profileId: 'p2', vorname: 'Valentin', nachname: 'Offen', status: 'abwesend', grund: 'Ferien', istPrivat: false,
+    };
+
+    it('zeigt Trainern ein geschlossenes Schloss bei privatem und ein offenes bei öffentlichem Grund', () => {
+      const element = oeffneAbwesendListe([privat, oeffentlich]);
+      // [name] wird als Property (nicht als Attribut) an <ion-icon> gesetzt.
+      const icons = element.querySelectorAll<HTMLElement & { name?: string }>('.sichtbarkeit-icon');
+      expect(icons.length).toBe(2);
+      expect(icons[0].name).toBe('lock-closed');
+      expect(icons[0].getAttribute('aria-label')).toBe('Privat – nur für Trainer sichtbar');
+      expect(icons[1].name).toBe('lock-open-outline');
+      expect(icons[1].getAttribute('aria-label')).toBe('Öffentlich – für alle sichtbar');
+    });
+
+    it.each(['Volti', 'Eltern'] as const)('zeigt %s kein Schloss-Symbol', (rolle) => {
+      currentUserSignal.set(baueUser(rolle));
+      const element = oeffneAbwesendListe([privat, oeffentlich]);
+      expect(element.querySelector('.sichtbarkeit-icon')).toBeNull();
+      expect(element.textContent).toContain('privat');
+    });
+  });
+
   it('zeigt für Anwesend-Einträge keinen Grund an (nur in der Abwesend-Liste relevant)', () => {
     const anwesend = component.anwesendFuer('event-1')[0];
     expect(anwesend.grund).toBeNull();

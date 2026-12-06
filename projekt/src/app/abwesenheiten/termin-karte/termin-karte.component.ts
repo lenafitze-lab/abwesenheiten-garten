@@ -1,11 +1,30 @@
-import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, inject, signal } from '@angular/core';
+import {
+  Component,
+  EventEmitter,
+  Input,
+  OnDestroy,
+  OnInit,
+  Output,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { RealtimeChannel } from '@supabase/supabase-js';
 import { AlertController, IonButton, IonIcon, IonSpinner, ModalController } from '@ionic/angular';
 import { addIcons } from 'ionicons';
-import { chevronDownOutline, createOutline, informationCircleOutline, pencilOutline } from 'ionicons/icons';
+import {
+  chevronDownOutline,
+  createOutline,
+  informationCircleOutline,
+  lockClosed,
+  lockOpenOutline,
+  pencilOutline,
+} from 'ionicons/icons';
 import { AbsenzenService, TeilnehmerAbsenz } from '../../services/absenzen.service';
 import { AuthService } from '../../services/auth.service';
+import { AppAktualisierungService } from '../../services/app-aktualisierung.service';
 import { AbsenzZaehler, sichtbarerGrund, zaehleAnwesendAbwesend } from '../absenz.utils';
 import { AbsenzToggleComponent } from '../absenz-toggle/absenz-toggle.component';
 import { TerminBearbeitenComponent } from '../termin-bearbeiten/termin-bearbeiten.component';
@@ -69,6 +88,7 @@ export class TerminKarteComponent implements OnInit, OnDestroy {
   private readonly authService = inject(AuthService);
   private readonly modalController = inject(ModalController);
   private readonly alertController = inject(AlertController);
+  private readonly aktualisierung = inject(AppAktualisierungService);
 
   private readonly kanaeleNachEvent = new Map<string, RealtimeChannel>();
 
@@ -84,7 +104,21 @@ export class TerminKarteComponent implements OnInit, OnDestroy {
   readonly bemerkungOffen = signal(false);
 
   constructor() {
-    addIcons({ chevronDownOutline, createOutline, informationCircleOutline, pencilOutline });
+    addIcons({ chevronDownOutline, createOutline, informationCircleOutline, pencilOutline, lockClosed, lockOpenOutline });
+
+    // App wieder im Vordergrund / Benachrichtigung angetippt: Anwesend-/
+    // Abwesend-Listen still neu laden (Realtime-Änderungen aus der Zeit im
+    // Hintergrund können verloren gegangen sein).
+    effect(() => {
+      if (this.aktualisierung.anstoss().nr === 0) {
+        return;
+      }
+      untracked(() => {
+        for (const eventId of this.teilnehmerNachEvent().keys()) {
+          void this.ladeFuerEvent(eventId, true);
+        }
+      });
+    });
   }
 
   /**
@@ -160,6 +194,19 @@ export class TerminKarteComponent implements OnInit, OnDestroy {
 
   kannTerminBearbeiten(): boolean {
     return this.authService.currentUser()?.role === 'Trainer';
+  }
+
+  /**
+   * Schloss-Symbol neben dem Grund: nur für Trainer, da nur sie den echten
+   * Grund auch bei privaten Einträgen sehen. Volti/Eltern sehen weiterhin
+   * nur "privat" als Platzhalter und kein Symbol.
+   */
+  zeigeSichtbarkeitsSymbol(): boolean {
+    return this.authService.currentUser()?.role === 'Trainer';
+  }
+
+  sichtbarkeitsLabel(person: TeilnehmerAbsenz): string {
+    return person.istPrivat ? 'Privat – nur für Trainer sichtbar' : 'Öffentlich – für alle sichtbar';
   }
 
   /**
@@ -295,11 +342,14 @@ export class TerminKarteComponent implements OnInit, OnDestroy {
     }
   }
 
-  private async ladeFuerEvent(eventId: string): Promise<void> {
-    this.ladendEvents.update((set) => new Set(set).add(eventId));
-    const fehlerMap = new Map(this.fehlerNachEvent());
-    fehlerMap.delete(eventId);
-    this.fehlerNachEvent.set(fehlerMap);
+  /** still = im Hintergrund neu laden, ohne Spinner und ohne bestehende Anzeige durch einen Fehler zu ersetzen. */
+  private async ladeFuerEvent(eventId: string, still = false): Promise<void> {
+    if (!still) {
+      this.ladendEvents.update((set) => new Set(set).add(eventId));
+      const fehlerMap = new Map(this.fehlerNachEvent());
+      fehlerMap.delete(eventId);
+      this.fehlerNachEvent.set(fehlerMap);
+    }
 
     try {
       const teilnehmer = await this.absenzenService.ladeTeilnehmer(eventId);
@@ -311,6 +361,9 @@ export class TerminKarteComponent implements OnInit, OnDestroy {
         );
       }
     } catch (error) {
+      if (still) {
+        return;
+      }
       const map = new Map(this.fehlerNachEvent());
       map.set(eventId, error instanceof Error ? error.message : 'Laden fehlgeschlagen.');
       this.fehlerNachEvent.set(map);

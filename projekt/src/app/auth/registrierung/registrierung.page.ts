@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import {
   AbstractControl,
   AsyncValidatorFn,
@@ -21,11 +21,11 @@ import {
   IonCardContent,
   IonInput,
   IonButton,
-  IonNote,
+  ToastController,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import { personAddOutline } from 'ionicons/icons';
-import { AuthService } from '../../services/auth.service';
+import { AuthService, InviteCodeResolution } from '../../services/auth.service';
 import { feldFehler } from '../../shared/formular.utils';
 
 // Validator sitzt am passwortBestaetigung-Control selbst (nicht an der FormGroup),
@@ -66,13 +66,15 @@ function emailNochNichtRegistriert(authService: AuthService): AsyncValidatorFn {
     IonCardContent,
     IonInput,
     IonButton,
-    IonNote,
   ],
 })
 export class RegistrierungPage {
   private readonly fb = inject(FormBuilder);
   private readonly router = inject(Router);
   private readonly authService = inject(AuthService);
+  private readonly toastController = inject(ToastController);
+
+  readonly wirdGeprueft = signal(false);
 
   readonly form = this.fb.nonNullable.group({
     email: this.fb.nonNullable.control('', {
@@ -119,21 +121,38 @@ export class RegistrierungPage {
     });
   }
 
-  onSubmit(): void {
-    if (this.form.invalid) {
+  async onSubmit(): Promise<void> {
+    if (this.form.invalid || this.wirdGeprueft()) {
       this.form.markAllAsTouched();
       return;
     }
 
     const { email, passwort, einladungscode } = this.form.getRawValue();
-    const resolution = this.authService.resolveRoleFromInviteCode(einladungscode);
+
+    this.wirdGeprueft.set(true);
+    let resolution: InviteCodeResolution;
+    try {
+      resolution = await this.authService.resolveRoleFromInviteCode(einladungscode);
+    } catch (error) {
+      const toast = await this.toastController.create({
+        message: error instanceof Error ? error.message : 'Einladungscode konnte nicht geprüft werden.',
+        duration: 3000,
+        color: 'danger',
+        position: 'top',
+      });
+      await toast.present();
+      return;
+    } finally {
+      this.wirdGeprueft.set(false);
+    }
 
     if (!resolution.valid) {
       this.form.controls.einladungscode.setErrors({ ungueltig: true });
+      this.form.controls.einladungscode.markAsTouched();
       return;
     }
 
-    this.authService.startRegistration(email, passwort, resolution);
+    this.authService.startRegistration(email, passwort, einladungscode, resolution);
 
     if (resolution.requiresRoleSelection) {
       this.router.navigateByUrl('/auth/registrierung/rolle');

@@ -49,20 +49,22 @@
           label="Einladungscode"
           labelPlacement="stacked"
           fill="outline"
+          placeholder="Einladungscode"
+          autocapitalize="characters"
+          autocomplete="off"
           formControlName="einladungscode"
           [errorText]="einladungscodeFehler()"
         ></ion-input>
 
-        <ion-button expand="block" type="submit" class="submit-button" [disabled]="form.invalid || form.pending">
+        <ion-button
+          expand="block"
+          type="submit"
+          class="submit-button"
+          [disabled]="form.invalid || form.pending || wirdGeprueft()"
+        >
           Registrieren
         </ion-button>
       </form>
-
-      <ion-note class="test-hint">
-        Diese Infos werden nur für Testzwecke benötigt.
-        <p>Für Eltern oder ein Volti: Einladungscode <strong>GARTEN1-2026</strong></p>
-        <p>Für Trainer: Einladungscode <strong>GARTEN1-TRAINER</strong></p>
-      </ion-note>
     </ion-card-content>
   </ion-card>
 

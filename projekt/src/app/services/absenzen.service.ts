@@ -520,7 +520,7 @@ export class AbsenzenService {
           nachname: volti.nachname,
           status: (absenz?.status as AbsenzStatus) ?? 'anwesend',
           grund: absenz?.grund ?? null,
-          istPrivat: absenz?.ist_privat ?? true,
+          istPrivat: absenz?.ist_privat ?? false,
         };
       })
       .sort((a, b) => `${a.vorname} ${a.nachname}`.localeCompare(`${b.vorname} ${b.nachname}`));

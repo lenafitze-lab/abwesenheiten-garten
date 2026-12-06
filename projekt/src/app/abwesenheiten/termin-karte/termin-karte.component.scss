@@ -308,6 +308,19 @@
   color: var(--text-muted);
 }
 
+// Schloss neben dem Grund (nur Trainer). Farben kommen ausschliesslich aus
+// dem Farbschema, damit Hell-/Dunkelmodus automatisch passen.
+.sichtbarkeit-icon {
+  margin-left: 6px;
+  font-size: 0.875em;
+  vertical-align: -0.1em;
+  color: var(--text-muted);
+
+  &.privat {
+    color: var(--ion-color-primary);
+  }
+}
+
 .edit-icon {
   flex-shrink: 0;
   font-size: 18px;

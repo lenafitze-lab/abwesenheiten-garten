@@ -5,6 +5,7 @@ import { addIcons } from 'ionicons';
 import { cloudOfflineOutline } from 'ionicons/icons';
 import { AppearanceService } from './services/appearance.service';
 import { OfflineService } from './services/offline.service';
+import { AppAktualisierungService } from './services/app-aktualisierung.service';
 
 @Component({
   selector: 'app-root',
@@ -18,6 +19,9 @@ export class AppComponent {
   private readonly appearance = inject(AppearanceService);
   private swUpdate = inject(SwUpdate);
   protected readonly offlineService = inject(OfflineService);
+  // Ab App-Start auf "wieder sichtbar" und Benachrichtigungs-Klicks hören,
+  // egal auf welchem Tab die App gerade steht.
+  private readonly aktualisierung = inject(AppAktualisierungService);
 
   constructor() {
     addIcons({ cloudOfflineOutline });

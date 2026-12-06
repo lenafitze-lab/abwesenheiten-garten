@@ -18,6 +18,7 @@ import {
 import { addIcons } from 'ionicons';
 import { addOutline } from 'ionicons/icons';
 import { AbsenzenService, Termin } from '../services/absenzen.service';
+import { AppAktualisierungService } from '../services/app-aktualisierung.service';
 import { AuthService } from '../services/auth.service';
 import { TerminErstellenComponent } from './termin-erstellen/termin-erstellen.component';
 import { TerminKarteComponent, TerminKarteDaten } from './termin-karte/termin-karte.component';
@@ -88,6 +89,7 @@ export class AbwesenheitenPage {
   private readonly absenzenService = inject(AbsenzenService);
   private readonly authService = inject(AuthService);
   private readonly modalController = inject(ModalController);
+  private readonly aktualisierung = inject(AppAktualisierungService);
 
   readonly segment = signal<AbwesenheitenSegment>('alle');
   readonly ladend = signal(true);
@@ -152,6 +154,29 @@ export class AbwesenheitenPage {
         untracked(() => this.zeigeTermin(gesucht));
       }
     });
+
+    // App kam wieder in den Vordergrund bzw. Benachrichtigung wurde
+    // angetippt, während die App schon offen war: Termine still neu laden.
+    effect(() => {
+      const anstoss = this.aktualisierung.anstoss();
+      if (anstoss.nr === 0) {
+        return;
+      }
+      untracked(() => void this.stillAktualisieren(anstoss.ausBenachrichtigung));
+    });
+  }
+
+  private async stillAktualisieren(ausBenachrichtigung: boolean): Promise<void> {
+    await this.laden(true);
+    // Nach einem Benachrichtigungs-Klick zum Termin springen - auch dann,
+    // wenn es derselbe Termin wie beim letzten Mal ist (der Query-Parameter
+    // ändert sich dann nicht, der Effekt oben würde also nicht auslösen).
+    const gesucht = this.termin();
+    if (ausBenachrichtigung && gesucht) {
+      this.gezeigtFuer = null;
+      this.nachgeladenFuer = null;
+      this.zeigeTermin(gesucht);
+    }
   }
 
   /**
@@ -273,8 +298,16 @@ export class AbwesenheitenPage {
     return new Date(termin.ende ?? termin.start);
   }
 
-  protected async laden(): Promise<void> {
-    this.ladend.set(true);
+  /**
+   * @param still true = im Hintergrund aktualisieren (z.B. wenn die App
+   *   wieder sichtbar wird): kein Lade-Spinner, Karten und aufgeklappte
+   *   Listen bleiben stehen. Schlägt das stille Laden fehl, bleibt die
+   *   bisherige Anzeige einfach unverändert.
+   */
+  protected async laden(still = false): Promise<void> {
+    if (!still) {
+      this.ladend.set(true);
+    }
     this.ladeFehler.set(null);
     try {
       const termine = await this.absenzenService.ladeTermine();
@@ -282,6 +315,9 @@ export class AbwesenheitenPage {
       this.ausCache.set(false);
       speichereTermineCache(termine);
     } catch (error) {
+      if (still) {
+        return;
+      }
       // Ohne Verbindung (z.B. in der Reithalle) auf die zuletzt geladenen
       // Termine zurückfallen, statt nur einen Fehler zu zeigen - Live-
       // Anwesenheiten je Karte bleiben davon unberührt, die brauchen

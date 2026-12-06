@@ -23,10 +23,9 @@ export interface AuthUser {
   group: string;
 }
 
-// TODO: Ersetze die hartcodierten Codes durch eine echte Backend-Prüfung
-// (z.B. eine "einladungscodes"-Tabelle in Supabase).
-const GROUP_INVITE_CODE = 'GARTEN1-2026';
-const TRAINER_INVITE_CODE = 'GARTEN1-TRAINER';
+// Einladungscodes stehen bewusst NICHT im Frontend: Prüfung und Zuordnung
+// zur Rolle passieren serverseitig (Tabelle "einladungscodes" + RPCs
+// "einladungscode_pruefen"/"profil_anlegen", siehe Migration 0020).
 
 const ROLE_TO_DB: Record<Role, DbRolle> = {
   Trainer: 'trainer',
@@ -69,6 +68,7 @@ export class AuthService {
   private readonly _currentUser = signal<AuthUser | null>(null);
   private readonly _pendingEmail = signal<string | null>(null);
   private readonly _pendingPasswort = signal<string | null>(null);
+  private readonly _pendingCode = signal<string | null>(null);
   private readonly _pendingRole = signal<Role | null>(null);
   private readonly _requiresRoleSelection = signal(false);
 
@@ -219,22 +219,28 @@ export class AuthService {
   }
 
   /**
-   * Prüft einen Einladungscode und leitet daraus die Rolle ab.
-   * Aktuell gegen hartcodierte Konstanten, später leicht durch einen
-   * echten Backend-Aufruf ersetzbar.
+   * Prüft einen Einladungscode serverseitig (RPC "einladungscode_pruefen")
+   * und leitet daraus die Rolle ab. Erlaubt der Code genau eine Rolle, ist
+   * sie fest; sonst wählt die Person anschliessend selbst (z.B. Volti/Eltern).
+   * Verbindlich ist erst die erneute Prüfung in "profil_anlegen".
    */
-  resolveRoleFromInviteCode(code: string): InviteCodeResolution {
-    const normalized = code.trim().toUpperCase();
-
-    if (normalized === TRAINER_INVITE_CODE) {
-      return { valid: true, role: 'Trainer', requiresRoleSelection: false };
+  async resolveRoleFromInviteCode(code: string): Promise<InviteCodeResolution> {
+    const { data, error } = await this.supabase.rpc('einladungscode_pruefen', { p_code: code.trim() });
+    if (error) {
+      throw new Error('Einladungscode konnte nicht geprüft werden. Bitte versuch es erneut.');
     }
 
-    if (normalized === GROUP_INVITE_CODE) {
-      return { valid: true, requiresRoleSelection: true };
-    }
+    const rollen = ((data as string[] | null) ?? [])
+      .map((rolle) => DB_TO_ROLE[rolle as DbRolle])
+      .filter((rolle): rolle is Role => !!rolle);
 
-    return { valid: false, requiresRoleSelection: false };
+    if (rollen.length === 0) {
+      return { valid: false, requiresRoleSelection: false };
+    }
+    if (rollen.length === 1) {
+      return { valid: true, role: rollen[0], requiresRoleSelection: false };
+    }
+    return { valid: true, requiresRoleSelection: true };
   }
 
   /**
@@ -251,9 +257,15 @@ export class AuthService {
     return Boolean(data);
   }
 
-  startRegistration(email: string, passwort: string, resolution: InviteCodeResolution): void {
+  startRegistration(
+    email: string,
+    passwort: string,
+    einladungscode: string,
+    resolution: InviteCodeResolution,
+  ): void {
     this._pendingEmail.set(email);
     this._pendingPasswort.set(passwort);
+    this._pendingCode.set(einladungscode.trim());
     this._pendingRole.set(resolution.role ?? null);
     this._requiresRoleSelection.set(resolution.requiresRoleSelection);
   }
@@ -263,24 +275,18 @@ export class AuthService {
   }
 
   /**
-   * Schliesst die Registrierung ab: legt den Supabase-Auth-User und die
-   * zugehörige profiles-Zeile an und meldet die Nutzerin an.
+   * Schliesst die Registrierung ab: legt den Supabase-Auth-User an und
+   * danach über die RPC "profil_anlegen" die profiles-Zeile. Die RPC prüft
+   * den Einladungscode erneut und übernimmt Gruppe/erlaubte Rolle aus dem
+   * Code - ein direkter Insert in profiles ist für Clients gesperrt.
    */
   async completeProfile(firstName: string, lastName: string, avatarDataUrl: string | null): Promise<void> {
     const email = this._pendingEmail();
     const passwort = this._pendingPasswort();
+    const einladungscode = this._pendingCode();
     const role = this._pendingRole();
-    if (!email || !passwort || !role) {
+    if (!email || !passwort || !einladungscode || !role) {
       throw new Error('Registrierung wurde nicht korrekt gestartet.');
-    }
-
-    const { data: gruppe, error: gruppeError } = await this.supabase
-      .from('gruppen')
-      .select('id')
-      .eq('name', GRUPPEN_NAME)
-      .single();
-    if (gruppeError || !gruppe) {
-      throw new Error('Gruppe konnte nicht gefunden werden.');
     }
 
     const { data: signUpData, error: signUpError } = await this.supabase.auth.signUp({
@@ -298,13 +304,12 @@ export class AuthService {
     const vorname = kapitalisiereName(firstName);
     const nachname = kapitalisiereName(lastName);
 
-    const { error: profilError } = await this.supabase.from('profiles').insert({
-      id: userId,
-      rolle: ROLE_TO_DB[role],
-      vorname,
-      nachname,
-      bild: avatarDataUrl,
-      gruppe_id: gruppe.id,
+    const { error: profilError } = await this.supabase.rpc('profil_anlegen', {
+      p_code: einladungscode,
+      p_rolle: ROLE_TO_DB[role],
+      p_vorname: vorname,
+      p_nachname: nachname,
+      p_bild: avatarDataUrl,
     });
     if (profilError) {
       throw new Error(this.uebersetzeFehler(profilError.message));
@@ -322,6 +327,7 @@ export class AuthService {
 
     this._pendingEmail.set(null);
     this._pendingPasswort.set(null);
+    this._pendingCode.set(null);
     this._pendingRole.set(null);
     this._requiresRoleSelection.set(false);
   }

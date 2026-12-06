@@ -140,7 +140,14 @@
         <div class="namen-liste">
           @for (person of abwesendFuer(eventId); track person.profileId) {
             <div class="namen-zeile" [class.bearbeitbar]="kannBearbeiten(person)" (click)="personAnklicken(eventId, person)">
-              <span class="name">{{ person.vorname }} {{ person.nachname }} <span class="grund">· {{ grundFuerAnzeige(person) }}</span></span>
+              <span class="name">{{ person.vorname }} {{ person.nachname }} <span class="grund">· {{ grundFuerAnzeige(person) }}@if (zeigeSichtbarkeitsSymbol()) {<ion-icon
+                    class="sichtbarkeit-icon"
+                    [class.privat]="person.istPrivat"
+                    [name]="person.istPrivat ? 'lock-closed' : 'lock-open-outline'"
+                    role="img"
+                    [attr.aria-label]="sichtbarkeitsLabel(person)"
+                    [attr.title]="sichtbarkeitsLabel(person)"
+                  ></ion-icon>}</span></span>
               @if (kannBearbeiten(person)) {
                 <ion-icon name="create-outline" class="edit-icon"></ion-icon>
               }

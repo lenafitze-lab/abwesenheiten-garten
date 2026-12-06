@@ -115,20 +115,6 @@
   }
 }
 
-.test-hint {
-  display: block;
-  margin-top: 16px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--ion-color-light);
-  font-size: 0.8125rem;
-  line-height: 1.5;
-
-  p {
-    margin: 4px 0 0;
-  }
-}
-
 // Querformat auf Telefonen (nicht Tablets - daher zusätzlich an eine
 // niedrige Höhe gekoppelt): der grosse Badge/Heading-Block oben ist für
 // Hochformat bemessen und schiebt sonst Formular und Speichern-Button

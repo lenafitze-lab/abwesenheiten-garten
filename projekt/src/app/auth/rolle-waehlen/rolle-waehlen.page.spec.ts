@@ -14,7 +14,7 @@ describe('RolleWaehlenPage', () => {
     }).compileComponents();
 
     // Pending-Registrierung simulieren, damit die Seite nicht zurück zur Registrierung leitet.
-    TestBed.inject(AuthService).startRegistration('test@example.com', 'geheim123', {
+    TestBed.inject(AuthService).startRegistration('test@example.com', 'geheim123', 'TEST-CODE', {
       valid: true,
       requiresRoleSelection: true,
     });
